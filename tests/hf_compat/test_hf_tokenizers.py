@@ -119,7 +119,6 @@ CASES = [
     ("chat-turn", "<|im_start|>user hi<|im_end|>"),
 ]
 
-PRETOK = "#55: GPT-2 pre-tokenizer split rules"
 BOS = "#56: BOS id 1 prepended without a BOS post-processor"
 BYTES = "#21: byte-level BPE maps only the space byte"
 SPECIAL_ORDER = "#19: special tokens matched in hash-map order"
@@ -137,17 +136,6 @@ def _build_expected_failures() -> dict[tuple[str, str, bool], str]:
             xf[("gpt2", c, special)] = BYTES
         for c in ["specials-both-orders", "chat-turn"]:
             xf[("bytelevel-specials", c, special)] = SPECIAL_ORDER
-        for c in [
-            "space-before-punct",
-            "ellipsis",
-            "contraction-t",
-            "contraction-m",
-            "contraction-ll",
-            "contraction-ve",
-            "special-spaced",
-            "specials-both-orders",
-        ]:
-            xf[("gpt2", c, special)] = PRETOK
         for c in case_ids:
             xf[("tinyllama", c, special)] = LLAMA2
     for c in case_ids:

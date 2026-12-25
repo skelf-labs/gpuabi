@@ -7,6 +7,10 @@ frozen, the ABI structs, status codes and C++ API may change between minor relea
 
 ## [Unreleased]
 
+### Fixed
+
+- Tokenizer: GPT-2 pre-tokenizer split rules (contractions, a space before punctuation, runs of punctuation) (#55)
+
 ## [0.2.0] - 2026-12-24
 
 Still a pre-release: the CPU mock backend is the only backend built and tested in CI.
