@@ -32,14 +32,14 @@
 
 ## Headline result
 
-**No measured result yet: the mock backend passes 99 tests; no real-weight inference has run.**
-The 99 tests (72 unit, 27 integration) run on the CPU mock backend, and the count is what `ctest -N` reports; CI fails if this line drifts from it. Receipt: the local CI replay [`receipts/ci/2026-12-25-mock-stream-cancel.log`](receipts/ci/2026-12-25-mock-stream-cancel.log). No GPU throughput or latency has been measured. Every number in this repo is listed with its evidence in [CLAIMS.md](CLAIMS.md).
+**No measured result yet: the mock backend passes 112 tests; no real-weight inference has run.**
+The 112 tests (85 unit, 27 integration) run on the CPU mock backend, and the count is what `ctest -N` reports; CI fails if this line drifts from it. Receipt: the local CI replay [`receipts/ci/2026-12-30-sharded-index.log`](receipts/ci/2026-12-30-sharded-index.log). No GPU throughput or latency has been measured. Every number in this repo is listed with its evidence in [CLAIMS.md](CLAIMS.md).
 
 gpuabi is a serving runtime for LLM inference with a stable ABI (application binary interface): front-ends and model adapters enqueue requests into ring buffers, and a persistent scheduler that owns batching, kernel dispatch and the paged KV cache does the rest. Front-ends talk to the ABI, not to the model or the GPU vendor's API.
 
 ## What doesn't work yet
 
-- **No real-weight inference.** `LlamaAdapter` does not yet load `config.json`, `tokenizer.json` or safetensors weights (`src/adapters/llama_adapter.cpp:19-21`), and returns placeholder tokens. The safetensors parser and weight loader exist and pass 14 tests, but only on small files the tests write themselves: the parser rejects any file with a `__metadata__` entry, which files saved by Hugging Face tools carry, so it cannot open a real checkpoint yet ([#8](https://github.com/skelf-labs/gpuabi/issues/8)). A CPU reference forward pass that would run a small real model end to end is open as [#30](https://github.com/skelf-labs/gpuabi/issues/30).
+- **No real-weight inference.** `LlamaAdapter` does not yet load `config.json`, `tokenizer.json` or safetensors weights (`src/adapters/llama_adapter.cpp:19-21`), and returns placeholder tokens. The safetensors parser and weight loader exist and pass 27 tests, but only on small files the tests write themselves: the parser rejects any file with a `__metadata__` entry, which files saved by Hugging Face tools carry, so it cannot open a real checkpoint yet ([#8](https://github.com/skelf-labs/gpuabi/issues/8)). A CPU reference forward pass that would run a small real model end to end is open as [#30](https://github.com/skelf-labs/gpuabi/issues/30).
 - **CUDA and ROCm backends are unbuilt and untested.** The CUDA and HIP runtimes leave request processing and cancellation as TODOs (`src/runtime/runtime_cuda.cu:48,53`, `src/runtime/runtime_hip.cpp:48,52`). The `build-cuda` and `build-rocm` CI jobs are disabled (`if: false`) because there is no GPU runner, and these backends have never been compiled in CI ([#32](https://github.com/skelf-labs/gpuabi/issues/32)). `scripts/build.sh cuda|rocm` currently builds the mock backend by mistake ([#18](https://github.com/skelf-labs/gpuabi/issues/18)).
 - **GPU kernels are unoptimised and unmeasured.** The flash-attention and other CUDA/HIP kernels have not run on a GPU. `benchmarks/benchmark_main.cpp` exists but has never produced a published number; the first real-weight GPU measurement is open as [#31](https://github.com/skelf-labs/gpuabi/issues/31).
 - **Tokenisation is incomplete.** SentencePiece `.model` loading is a placeholder (byte encoding, `src/adapters/tokenizer.cpp:509-562`). The `tokenizer.json` BPE path assumes GPT-2 style byte-level pre-tokenisation, so LLaMA-2 style (`▁` metaspace) tokenizers do not encode correctly ([#22](https://github.com/skelf-labs/gpuabi/issues/22)).
@@ -137,7 +137,7 @@ int main() {
 |---|---|
 | `include/gpuabi/` | Public headers: ABI (`abi.h`), runtime, memory, kernel registry, scheduler, adapter, platform |
 | `src/` | Implementation: `abi/`, `runtime/` (mock, CUDA, HIP runtimes and scheduler), `memory/`, `kernel/` (mock, CUDA, HIP kernels), `adapters/` (LLaMA, safetensors, tokenizer) |
-| `tests/` | GoogleTest suites: `unit/` (72 tests), `integration/` (27 tests); `hf_compat/` (pytest, Hugging Face tokenizers compatibility) |
+| `tests/` | GoogleTest suites: `unit/` (85 tests), `integration/` (27 tests); `hf_compat/` (pytest, Hugging Face tokenizers compatibility) |
 | `examples/` | `hf_tokenizers/gpuabi_tokenize`, a tokenizer CLI (`-DBUILD_EXAMPLES=ON`) |
 | `benchmarks/` | `benchmark_main.cpp`, built with `-DBUILD_BENCHMARKS=ON`; no published results yet |
 | `docs/` | Specifications (ABI, runtime loop, memory, streaming), guides and roadmap |
@@ -215,7 +215,7 @@ int main() {
 - [x] CUDA and ROCm platform and runtime skeletons (never compiled in CI)
 - [x] Continuous batching scheduler
 - [x] LLaMA adapter skeleton (shape classes and execution plans; no weight loading yet)
-- [x] 99 tests passing on the mock backend (72 unit + 27 integration)
+- [x] 112 tests passing on the mock backend (85 unit + 27 integration)
 - [ ] Optimized Flash Attention kernels
 - [x] Safetensors parser and weight loader (tested only on files the tests write; files with `__metadata__` are rejected)
 - [ ] LLaMA adapter loading real weights, config and tokenizer

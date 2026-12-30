@@ -84,7 +84,8 @@ public:
     WeightLoader() = default;
     ~WeightLoader() = default;
 
-    // Load weights from a safetensors file or directory
+    // Load weights from a safetensors file or directory. Failed calls leave existing weights
+    // intact.
     Status load(const std::string& path, MemoryPool* pool);
 
     // Get weight handle by name
@@ -100,8 +101,9 @@ public:
     size_t get_total_size() const { return total_size_; }
 
 private:
-    Status load_file(const std::string& path, MemoryPool* pool);
-    Status parse_llama_weights();
+    Status load_file(const std::string& path, MemoryPool* pool,
+                     const std::vector<std::string>* tensor_names,
+                     std::vector<std::string>& loaded_names);
 
     std::vector<std::unique_ptr<SafetensorsReader>> readers_;
     std::unordered_map<std::string, WeightHandle> weights_;

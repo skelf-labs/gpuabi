@@ -51,6 +51,25 @@ Model loading uses a hybrid approach:
 
 ## Bootstrap Loading (Out-of-Band)
 
+### Safetensors Checkpoint Discovery
+
+`WeightLoader::load(path, pool)` accepts a single safetensors file or a directory.
+For a directory, `model.safetensors.index.json` takes precedence: its `weight_map`
+maps tensor names to shard filenames. Only those tensors are loaded from their
+assigned shards; unlisted tensors and files such as `consolidated.safetensors`
+are ignored. Shard names must be filenames in the same directory and cannot
+contain `/`, `\`, `..`, or a NUL character.
+
+Without an index, the directory must contain exactly one `.safetensors` file,
+named `model.safetensors`. Multiple files require an index and return
+`INVALID_MODEL`; an explicit file path can load a file with any name.
+
+Malformed indexes, missing shards or indexed tensors, and duplicate tensor
+names (in the index or already loaded) return `INVALID_MODEL`. Any failed load,
+including an allocation failure, frees all buffers allocated by that call and
+preserves weights from earlier successful calls. Tensor name mapping into
+`ModelWeights` is separate from checkpoint discovery.
+
 ### Initialization Sequence
 
 ```
