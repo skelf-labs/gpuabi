@@ -1,0 +1,39 @@
+# GPUABI issue #36: WeightLoader reads model.safetensors.index.json
+# base: 5b4d43cffebdc8838b871a21ae74bbf8b7e0f332 + the #36 patch
+# src/adapters/safetensors.cpp blob: e0bef29fb8784402d47b8a9cd229cc163efb89c6
+# src/adapters/safetensors.h blob: 6e3b7b862931c4452d48b2fa878010eb44ac074c
+# tests/unit/test_safetensors.cpp blob: 5211280bb994f581ee03920970ce94e6feb29996
+# host: x86_64 Ubuntu 26.04, CPU mock (no GPU); GoogleTest v1.14.0
+
+# Without the loader fix (base safetensors.cpp/.h, new tests), the new tests failed:
+$ ctest --test-dir build -R '^WeightLoaderTest\.'
+35% tests passed, 11 tests failed out of 17
+	 57 - WeightLoaderTest.LoadIndexedShardsIgnoresUnlistedFilesAndTensors (Failed)
+	 58 - WeightLoaderTest.MissingShardRollsBackEarlierShards (Failed)
+	 59 - WeightLoaderTest.MissingIndexedTensorRollsBackWholeLoad (Failed)
+	 60 - WeightLoaderTest.DuplicateNamesAcrossFilesPreserveExistingWeights (Failed)
+	 61 - WeightLoaderTest.DuplicateIndexTensorNamesFail (Failed)
+	 63 - WeightLoaderTest.MultipleFilesWithoutIndexFail (Failed)
+	 64 - WeightLoaderTest.DirectoryWithoutModelOrIndexFails (Failed)
+	 65 - WeightLoaderTest.AllocationFailureWithinFileRollsBack (Failed)
+	 66 - WeightLoaderTest.AllocationFailureAcrossShardsPreservesExistingWeights (Failed)
+	 68 - WeightLoaderTest.InvalidShardPathsFail (Failed)
+	 69 - WeightLoaderTest.MalformedIndexFailsWithoutFallback (Failed)
+
+# Release replay (excerpts):
+$ JOBS=8 bash receipts/ci/run-ci-local.sh .
+toolchain: cmake version 4.2.3; ninja 1.13.2; c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+57/112 Test  #57: WeightLoaderTest.LoadIndexedShardsIgnoresUnlistedFilesAndTensors .........   Passed    0.00 sec
+60/112 Test  #60: WeightLoaderTest.DuplicateNamesAcrossFilesPreserveExistingWeights ........   Passed    0.00 sec
+63/112 Test  #63: WeightLoaderTest.MultipleFilesWithoutIndexFail ...........................   Passed    0.00 sec
+69/112 Test  #69: WeightLoaderTest.MalformedIndexFailsWithoutFallback ......................   Passed    0.00 sec
+100% tests passed, 0 tests failed out of 112
+clang-format version 18.1.8
+OVERALL: PASS
+
+$ ctest --test-dir build -N
+Total Tests: 112
+$ ctest --test-dir build -N -V | grep 'Test command:.*gpuabi_unit_tests' | wc -l
+85
+$ ctest --test-dir build -N -V | grep 'Test command:.*gpuabi_integration_tests' | wc -l
+27

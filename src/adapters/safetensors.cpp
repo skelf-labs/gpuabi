@@ -7,7 +7,12 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <unordered_set>
 
 namespace gpuabi {
 
@@ -260,6 +265,193 @@ bool parse_header(const char* json, size_t len,
     }
 }
 
+using ShardTensors = std::map<std::string, std::vector<std::string>>;
+
+// Parse just the index's weight_map, validating and skipping all other JSON values.
+class IndexParser {
+public:
+    explicit IndexParser(const std::string& json) : p_(json.data()), end_(p_ + json.size()) {}
+
+    bool parse(ShardTensors& shards) {
+        bool found = false;
+        std::unordered_set<std::string> names;
+        bool valid = object([&](const std::string& key) {
+            if (key != "weight_map") return skip_value(0);
+            if (found) return false;
+            found = true;
+            return object([&](const std::string& name) {
+                std::string shard;
+                if (!string(shard) || shard.empty() || shard == "." ||
+                    shard.find('/') != std::string::npos || shard.find("..") != std::string::npos ||
+                    shard.find('\\') != std::string::npos ||
+                    shard.find('\0') != std::string::npos || !names.insert(name).second) {
+                    return false;
+                }
+                shards[shard].push_back(name);
+                return true;
+            });
+        });
+        return valid && found && !shards.empty() && skip_ws(p_, end_) == end_;
+    }
+
+private:
+    bool consume(char c) {
+        p_ = skip_ws(p_, end_);
+        if (p_ == end_ || *p_ != c) return false;
+        ++p_;
+        return true;
+    }
+
+    bool hex4(uint32_t& value) {
+        value = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (p_ == end_) return false;
+            char c = *p_++;
+            uint32_t digit;
+            if (c >= '0' && c <= '9')
+                digit = c - '0';
+            else if (c >= 'a' && c <= 'f')
+                digit = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F')
+                digit = c - 'A' + 10;
+            else
+                return false;
+            value = value * 16 + digit;
+        }
+        return true;
+    }
+
+    bool string(std::string& out) {
+        if (!consume('"')) return false;
+        out.clear();
+        while (p_ < end_) {
+            unsigned char c = *p_++;
+            if (c == '"') return true;
+            if (c < 0x20) return false;
+            if (c != '\\') {
+                out += c;
+                continue;
+            }
+            if (p_ == end_) return false;
+            switch (*p_++) {
+                case '"':
+                    out += '"';
+                    break;
+                case '\\':
+                    out += '\\';
+                    break;
+                case '/':
+                    out += '/';
+                    break;
+                case 'b':
+                    out += '\b';
+                    break;
+                case 'f':
+                    out += '\f';
+                    break;
+                case 'n':
+                    out += '\n';
+                    break;
+                case 'r':
+                    out += '\r';
+                    break;
+                case 't':
+                    out += '\t';
+                    break;
+                case 'u': {
+                    uint32_t code;
+                    if (!hex4(code)) return false;
+                    if (code >= 0xd800 && code <= 0xdbff) {
+                        if (end_ - p_ < 2 || *p_++ != '\\' || *p_++ != 'u') return false;
+                        uint32_t low;
+                        if (!hex4(low) || low < 0xdc00 || low > 0xdfff) return false;
+                        code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+                    } else if (code >= 0xdc00 && code <= 0xdfff) {
+                        return false;
+                    }
+                    if (code <= 0x7f) {
+                        out += static_cast<char>(code);
+                    } else {
+                        if (code > 0xffff) out += static_cast<char>(0xf0 | (code >> 18));
+                        if (code > 0x7ff)
+                            out += static_cast<char>((code > 0xffff ? 0x80 : 0xe0) |
+                                                     ((code >> 12) & 0x3f));
+                        out +=
+                            static_cast<char>((code > 0x7ff ? 0x80 : 0xc0) | ((code >> 6) & 0x3f));
+                        out += static_cast<char>(0x80 | (code & 0x3f));
+                    }
+                    break;
+                }
+                default:
+                    return false;
+            }
+        }
+        return false;
+    }
+
+    template <typename Entry>
+    bool object(Entry entry) {
+        if (!consume('{')) return false;
+        if (consume('}')) return true;
+        do {
+            std::string key;
+            if (!string(key) || !consume(':') || !entry(key)) return false;
+        } while (consume(','));
+        return consume('}');
+    }
+
+    bool skip_value(size_t depth) {
+        p_ = skip_ws(p_, end_);
+        if (p_ == end_ || depth > 64) return false;
+        if (*p_ == '{') {
+            return object([&](const std::string&) { return skip_value(depth + 1); });
+        }
+        if (consume('[')) {
+            if (consume(']')) return true;
+            do {
+                if (!skip_value(depth + 1)) return false;
+            } while (consume(','));
+            return consume(']');
+        }
+        if (*p_ == '"') {
+            std::string ignored;
+            return string(ignored);
+        }
+        for (const char* literal : {"true", "false", "null"}) {
+            size_t length = std::strlen(literal);
+            if (static_cast<size_t>(end_ - p_) >= length && std::memcmp(p_, literal, length) == 0) {
+                p_ += length;
+                return true;
+            }
+        }
+        // Validate the JSON number grammar without converting the value.
+        auto digits = [&]() {
+            const char* start = p_;
+            while (p_ < end_ && *p_ >= '0' && *p_ <= '9') ++p_;
+            return p_ != start;
+        };
+        if (*p_ == '-') ++p_;
+        if (p_ == end_) return false;
+        if (*p_ == '0')
+            ++p_;
+        else if (!digits())
+            return false;
+        if (p_ < end_ && *p_ == '.') {
+            ++p_;
+            if (!digits()) return false;
+        }
+        if (p_ < end_ && (*p_ == 'e' || *p_ == 'E')) {
+            ++p_;
+            if (p_ < end_ && (*p_ == '+' || *p_ == '-')) ++p_;
+            if (!digits()) return false;
+        }
+        return true;
+    }
+
+    const char* p_;
+    const char* end_;
+};
+
 }  // namespace
 
 // ============================================================================
@@ -370,60 +562,91 @@ const void* SafetensorsReader::get_tensor_data(const std::string& name) const {
 // ============================================================================
 
 Status WeightLoader::load(const std::string& path, MemoryPool* pool) {
+    if (!pool) return Status::INVALID_REQUEST;
+
     // Check if path is a directory or file
     struct stat st;
     if (stat(path.c_str(), &st) < 0) {
         return Status::INVALID_REQUEST;
     }
 
-    if (S_ISDIR(st.st_mode)) {
-        // Load all .safetensors files in directory
-        DIR* dir = opendir(path.c_str());
-        if (!dir) {
-            return Status::INVALID_REQUEST;
-        }
+    ShardTensors files;
+    bool indexed = false;
+    const bool directory = S_ISDIR(st.st_mode);
+    if (directory) {
+        const std::string index_path = path + "/model.safetensors.index.json";
+        if (lstat(index_path.c_str(), &st) == 0) {
+            if (stat(index_path.c_str(), &st) < 0 || !S_ISREG(st.st_mode))
+                return Status::INVALID_MODEL;
+            std::ifstream index(index_path, std::ios::binary);
+            if (!index) return Status::INVALID_MODEL;
+            std::string json((std::istreambuf_iterator<char>(index)),
+                             std::istreambuf_iterator<char>());
+            if (index.bad() || !IndexParser(json).parse(files)) return Status::INVALID_MODEL;
+            indexed = true;
+        } else {
+            if (errno != ENOENT) return Status::INVALID_MODEL;
+            DIR* dir = opendir(path.c_str());
+            if (!dir) return Status::INVALID_MODEL;
 
-        std::vector<std::string> files;
-        struct dirent* entry;
-        while ((entry = readdir(dir)) != nullptr) {
-            std::string name = entry->d_name;
-            if (name.size() > 12 && name.substr(name.size() - 12) == ".safetensors") {
-                files.push_back(path + "/" + name);
+            size_t count = 0;
+            bool has_model = false;
+            struct dirent* entry;
+            while ((entry = readdir(dir)) != nullptr) {
+                std::string name = entry->d_name;
+                if (name.size() > 12 && name.substr(name.size() - 12) == ".safetensors") {
+                    ++count;
+                    has_model = has_model || name == "model.safetensors";
+                }
             }
-        }
-        closedir(dir);
-
-        // Sort for consistent ordering
-        std::sort(files.begin(), files.end());
-
-        for (const auto& file : files) {
-            Status status = load_file(file, pool);
-            if (status != Status::OK) {
-                return status;
-            }
+            closedir(dir);
+            // Multiple files require an index; never guess which checkpoint to load.
+            if (count != 1 || !has_model) return Status::INVALID_MODEL;
+            files["model.safetensors"] = {};
         }
     } else {
-        // Load single file
-        return load_file(path, pool);
+        files[path] = {};
+    }
+
+    const size_t previous_size = total_size_;
+    const size_t previous_readers = readers_.size();
+    std::vector<std::string> loaded_names;
+    for (const auto& [file, names] : files) {
+        Status status = load_file(directory ? path + "/" + file : file, pool,
+                                  indexed ? &names : nullptr, loaded_names);
+        if (status != Status::OK) {
+            for (const auto& name : loaded_names) {
+                pool->free(weights_.at(name).buffer);
+                weights_.erase(name);
+            }
+            total_size_ = previous_size;
+            readers_.resize(previous_readers);
+            return status;
+        }
     }
 
     return Status::OK;
 }
 
-Status WeightLoader::load_file(const std::string& path, MemoryPool* pool) {
+Status WeightLoader::load_file(const std::string& path, MemoryPool* pool,
+                               const std::vector<std::string>* tensor_names,
+                               std::vector<std::string>& loaded_names) {
     auto reader = std::make_unique<SafetensorsReader>();
     Status status = reader->open(path);
     if (status != Status::OK) {
-        return status;
+        return status == Status::INVALID_REQUEST ? Status::INVALID_MODEL : status;
     }
 
+    auto names = tensor_names ? *tensor_names : reader->get_tensor_names();
+    std::sort(names.begin(), names.end());
     // For each tensor, allocate device memory and copy data
-    for (const auto& name : reader->get_tensor_names()) {
+    for (const auto& name : names) {
+        if (has_weight(name)) return Status::INVALID_MODEL;
         const TensorInfo* info = reader->get_tensor_info(name);
-        if (!info) continue;
+        if (!info) return Status::INVALID_MODEL;
 
         const void* src_data = reader->get_tensor_data(name);
-        if (!src_data) continue;
+        if (!src_data) return Status::INVALID_MODEL;
 
         // Allocate buffer
         BufferHandle handle;
@@ -434,9 +657,11 @@ Status WeightLoader::load_file(const std::string& path, MemoryPool* pool) {
 
         // Copy data to buffer (for mock, this is just CPU memory)
         void* dst = pool->get_pointer(handle);
-        if (dst) {
-            std::memcpy(dst, src_data, info->data_size);
+        if (!dst) {
+            pool->free(handle);
+            return Status::INVALID_BUFFER;
         }
+        std::memcpy(dst, src_data, info->data_size);
 
         // Store weight handle
         WeightHandle wh;
@@ -445,7 +670,8 @@ Status WeightLoader::load_file(const std::string& path, MemoryPool* pool) {
         wh.size = info->data_size;
         wh.dtype = static_cast<uint32_t>(info->dtype);
 
-        weights_[name] = wh;
+        weights_.emplace(name, wh);
+        loaded_names.push_back(name);
         total_size_ += info->data_size;
     }
 

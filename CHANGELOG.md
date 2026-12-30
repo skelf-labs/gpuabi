@@ -9,6 +9,7 @@ frozen, the ABI structs, status codes and C++ API may change between minor relea
 
 ### Fixed
 
+- WeightLoader reads model.safetensors.index.json for sharded checkpoints instead of loading every .safetensors file in the directory (#36)
 - Mock runtime: cancelling a streaming request ends its stream with a FINAL, CANCELLED entry (#15).
 
 ## [0.2.0] - 2026-12-24
