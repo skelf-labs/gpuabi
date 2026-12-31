@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 namespace gpuabi {
 
@@ -151,7 +152,7 @@ const char* find_json_key(const char* json, const char* end, const std::string& 
 
     while (p < end) {
         p = skip_ws(p, end);
-        if (p >= end) return nullptr;
+        if (p >= end || *p == '}') return nullptr;
 
         if (*p != '"') {
             p++;
@@ -199,6 +200,72 @@ const char* find_json_key(const char* json, const char* end, const std::string& 
     return nullptr;
 }
 
+bool uses_gpt2_split(const char* start, const char* end) {
+    const char* pre = find_json_key(start, end, "pre_tokenizer");
+    if (!pre || pre == end || *pre != '{') return false;
+
+    auto string_field = [end](const char* obj, const char* key) {
+        const char* value = find_json_key(obj, end, key);
+        std::string field;
+        if (value) parse_json_string(value, end, field);
+        return field;
+    };
+    std::string type = string_field(pre, "type");
+    if (type == "ByteLevel") {
+        const char* use_regex = find_json_key(pre, end, "use_regex");
+        return !use_regex || std::string_view(use_regex, end - use_regex).substr(0, 4) == "true";
+    }
+    if (type != "Split") return false;
+    const char* pattern = find_json_key(pre, end, "pattern");
+    return pattern && pattern != end && *pattern == '{' &&
+           string_field(pattern, "Regex") ==
+               R"('s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+)";
+}
+
+// Scan the GPT-2 alternatives in order. Non-ASCII bytes stay together until
+// full byte-level mapping and Unicode classification are supported (#21).
+std::vector<std::string> split_gpt2(std::string_view text) {
+    enum class Kind { Space, Letter, Number, Other };
+    auto kind = [](unsigned char c) {
+        if (std::isspace(c)) return Kind::Space;
+        if (std::isalpha(c) || c >= 128) return Kind::Letter;
+        if (std::isdigit(c)) return Kind::Number;
+        return Kind::Other;
+    };
+
+    std::vector<std::string> tokens;
+    while (!text.empty()) {
+        size_t n = 0;
+        if (text.front() == '\'') {
+            for (std::string_view suffix : {"'s", "'t", "'re", "'ve", "'m", "'ll", "'d"}) {
+                if (text.substr(0, suffix.size()) == suffix) {
+                    n = suffix.size();
+                    break;
+                }
+            }
+        }
+        if (!n) {
+            // Only a literal space can prefix a non-whitespace run.
+            if (text.front() == ' ' && text.size() > 1 && kind(text[1]) != Kind::Space) ++n;
+            Kind group = kind(text[n]);
+            while (n < text.size() && kind(text[n]) == group) ++n;
+            // The negative lookahead in \s+(?!\S) leaves the final whitespace
+            // for the next match unless this run ends the string.
+            if (group == Kind::Space && n > 1 && n < text.size()) --n;
+        }
+        std::string piece;
+        for (char c : text.substr(0, n)) {
+            if (c == ' ')
+                piece += "Ġ";
+            else
+                piece += c;
+        }
+        tokens.push_back(std::move(piece));
+        text.remove_prefix(n);
+    }
+    return tokens;
+}
+
 }  // namespace
 
 // ============================================================================
@@ -213,6 +280,8 @@ Status BPETokenizer::load(const std::string& path) {
 
     const char* start = json.c_str();
     const char* end = start + json.size();
+
+    gpt2_split_ = uses_gpt2_split(start, end);
 
     // Parse vocabulary from "model" -> "vocab"
     const char* model_ptr = find_json_key(start, end, "model");
@@ -368,6 +437,8 @@ Status BPETokenizer::load(const std::string& path) {
 }
 
 std::vector<std::string> BPETokenizer::pre_tokenize(const std::string& text) const {
+    if (gpt2_split_) return split_gpt2(text);
+
     std::vector<std::string> tokens;
     std::string current;
 
@@ -403,9 +474,10 @@ std::vector<std::string> BPETokenizer::pre_tokenize(const std::string& text) con
 void BPETokenizer::bpe_encode(const std::string& word, std::vector<uint32_t>* tokens) const {
     if (word.empty()) return;
 
-    // Check if word is in vocab as-is
+    // A grouped punctuation or space run can be in the vocabulary even
+    // when its ranked merges produce multiple tokens.
     auto it = vocab_.find(word);
-    if (it != vocab_.end()) {
+    if (it != vocab_.end() && (!gpt2_split_ || merge_ranks_.empty())) {
         tokens->push_back(it->second);
         return;
     }
@@ -428,26 +500,47 @@ void BPETokenizer::bpe_encode(const std::string& word, std::vector<uint32_t>* to
         i += char_len;
     }
 
-    // Apply BPE merges
-    while (parts.size() > 1) {
-        int best_rank = INT_MAX;
-        size_t best_idx = parts.size();
+    auto rank = [&](const std::string& left, const std::string& right) {
+        auto it = merge_ranks_.find(left + " " + right);
+        return it == merge_ranks_.end() ? INT_MAX : it->second;
+    };
 
-        // Find best merge
-        for (size_t i = 0; i < parts.size() - 1; i++) {
-            std::string pair = parts[i] + " " + parts[i + 1];
-            auto rank_it = merge_ranks_.find(pair);
-            if (rank_it != merge_ranks_.end() && rank_it->second < best_rank) {
-                best_rank = rank_it->second;
-                best_idx = i;
+    while (parts.size() > 1) {
+        int best = INT_MAX;
+        size_t first = 0;
+        size_t last = 0;
+        for (size_t i = 0; i + 1 < parts.size(); ++i) {
+            int r = rank(parts[i], parts[i + 1]);
+            if (r < best) {
+                best = r;
+                first = last = i;
+            } else if (r == best) {
+                last = i;
             }
         }
+        if (best == INT_MAX) break;
+        if (!gpt2_split_ || first == last) {
+            parts[first] += parts[first + 1];
+            parts.erase(parts.begin() + first + 1);
+            continue;
+        }
 
-        if (best_idx >= parts.size()) break;
-
-        // Apply merge
-        parts[best_idx] = parts[best_idx] + parts[best_idx + 1];
-        parts.erase(parts.begin() + best_idx + 1);
+        // Compact all non-overlapping occurrences of the winning pair in one pass.
+        // If a merge introduces a higher priority neighbor, reselect before continuing.
+        const auto& [left, right] = merges_[best];
+        size_t out = first;
+        for (size_t i = first; i < parts.size(); ++i) {
+            if (out != i) parts[out] = std::move(parts[i]);
+            if (i <= last && parts[out] == left && parts[i + 1] == right) {
+                parts[out] += parts[++i];
+                if (i < last && ((out && rank(parts[out - 1], parts[out]) < best) ||
+                                 rank(parts[out], parts[i + 1]) < best)) {
+                    last = i;
+                }
+            }
+            ++out;
+        }
+        parts.resize(out);
     }
 
     // Convert to token IDs

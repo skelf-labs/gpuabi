@@ -86,6 +86,7 @@ private:
     // Added tokens (e.g., <|im_start|>)
     std::unordered_map<std::string, uint32_t> added_tokens_;
 
+    bool gpt2_split_ = false;
     bool loaded_ = false;
 };
 

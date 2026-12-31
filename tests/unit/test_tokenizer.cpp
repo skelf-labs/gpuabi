@@ -153,6 +153,47 @@ TEST_F(TokenizerTest, EncodeWithoutSpecialTokens) {
     // Should NOT start with BOS token
     ASSERT_GT(tokens.size(), 0);
     EXPECT_NE(tokens[0], tokenizer.get_bos_id());
+
+    // Use a byte-level vocabulary with merges across potential split points.
+    for (const char* pre :
+         {R"({"type":"ByteLevel","add_prefix_space":false,"use_regex":true})",
+          R"({"type":"ByteLevel","add_prefix_space":false})",
+          R"({"type":"Split","pattern":{"Regex":")"
+          R"('s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)|\\s+)"
+          R"("},"behavior":"Isolated","invert":false})",
+          R"({"type":"ByteLevel","add_prefix_space":false,"use_regex":false})"}) {
+        SCOPED_TRACE(pre);
+        std::ofstream file(test_file_);
+        file << R"({"pre_tokenizer":)" << pre << R"(,
+            "model":{"type":"BPE","vocab":{
+                "don":3,"'":4,"t":5,"'t":6,"x":7,"Ġ":8,"=":9,"Ġ=":10,
+                "Ġ1":11,".":12,"..":13,"...":14,"1":15,"x1":16,"T":17,"'T":18,
+                "d":19,"o":20,"n":21,"do":22,"ĠĠ":23,"ĠĠĠ":24,"ĠĠĠĠ":25
+            },"merges":["d o","do n","' t","Ġ =","Ġ 1",".. .",". .","x 1","' T",
+                         "Ġ Ġ","ĠĠ Ġ","ĠĠĠ Ġ"]}})";
+        file.close();
+        BPETokenizer bpe;
+        ASSERT_EQ(bpe.load(test_file_), Status::OK);
+        ASSERT_EQ(bpe.encode("x1", &tokens, false), Status::OK);
+        if (std::string(pre).find(R"("use_regex":false)") != std::string::npos) {
+            EXPECT_EQ(tokens, (std::vector<uint32_t>{16}));
+            continue;
+        }
+        EXPECT_EQ(tokens, (std::vector<uint32_t>{7, 15}));
+        ASSERT_EQ(bpe.encode("don't", &tokens, false), Status::OK);
+        EXPECT_EQ(tokens, (std::vector<uint32_t>{3, 6}));
+        ASSERT_EQ(bpe.encode("x = 1", &tokens, false), Status::OK);
+        EXPECT_EQ(tokens, (std::vector<uint32_t>{7, 10, 11}));
+        ASSERT_EQ(bpe.encode("...", &tokens, false), Status::OK);
+        EXPECT_EQ(tokens, (std::vector<uint32_t>{14}));
+        // The first ".." creates a better-ranked ".. ." before the second pair.
+        ASSERT_EQ(bpe.encode("....", &tokens, false), Status::OK);
+        EXPECT_EQ(tokens, (std::vector<uint32_t>{14, 12}));
+        ASSERT_EQ(bpe.encode("'T", &tokens, false), Status::OK);
+        EXPECT_EQ(tokens, (std::vector<uint32_t>{4, 17}));
+        ASSERT_EQ(bpe.encode("    ", &tokens, false), Status::OK);
+        EXPECT_EQ(tokens, (std::vector<uint32_t>{23, 23}));
+    }
 }
 
 TEST_F(TokenizerTest, DecodeEmpty) {

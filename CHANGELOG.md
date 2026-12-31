@@ -9,6 +9,7 @@ frozen, the ABI structs, status codes and C++ API may change between minor relea
 
 ### Fixed
 
+- Tokenizer: GPT-2 pre-tokenizer split rules (contractions, a space before punctuation, runs of punctuation) (#55)
 - Mock runtime: cancelling a streaming request ends its stream with a FINAL, CANCELLED entry (#15).
 
 ## [0.2.0] - 2026-12-24
