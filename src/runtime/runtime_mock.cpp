@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <queue>
 #include <set>
@@ -54,6 +56,10 @@ public:
     Status enqueue_request(const RequestDesc& request, uint64_t* request_id) override {
         std::lock_guard<std::mutex> lock(queue_mutex_);
 
+        if (!running_) {
+            return Status::INVALID_STATE;
+        }
+
         if (request.max_new_tokens == 0 || request.max_new_tokens > config_.max_seq_len) {
             return Status::INVALID_REQUEST;
         }
@@ -64,7 +70,7 @@ public:
         req.tokens_generated = 0;
         req.max_tokens = request.max_new_tokens;
 
-        pending_requests_.push(req);
+        pending_requests_.push_back(req);
 
         if (request_id) {
             *request_id = req.id;
@@ -75,7 +81,19 @@ public:
 
     Status cancel_request(uint64_t request_id) override {
         std::lock_guard<std::mutex> lock(queue_mutex_);
-        cancelled_requests_.insert(request_id);
+
+        if (request_id == 0 || request_id >= next_request_id_) {
+            return Status::INVALID_REQUEST;
+        }
+
+        // Every unfinished request is in pending_requests_ while the lock is free.
+        const bool pending =
+            std::any_of(pending_requests_.begin(), pending_requests_.end(),
+                        [request_id](const MockRequest& req) { return req.id == request_id; });
+        if (!pending || !cancelled_requests_.insert(request_id).second) {
+            return Status::INVALID_STATE;
+        }
+
         return Status::OK;
     }
 
@@ -156,11 +174,11 @@ private:
         }
 
         // Process one token per request per iteration (simulates batched decode)
-        std::queue<MockRequest> still_pending;
+        std::deque<MockRequest> still_pending;
 
         while (!pending_requests_.empty()) {
             MockRequest req = pending_requests_.front();
-            pending_requests_.pop();
+            pending_requests_.pop_front();
 
             // Check if cancelled
             if (cancelled_requests_.count(req.id)) {
@@ -210,7 +228,7 @@ private:
                 requests_processed_++;
             } else {
                 // Still in progress
-                still_pending.push(req);
+                still_pending.push_back(req);
             }
         }
 
@@ -222,7 +240,7 @@ private:
     std::thread worker_thread_;
 
     std::mutex queue_mutex_;
-    std::queue<MockRequest> pending_requests_;
+    std::deque<MockRequest> pending_requests_;
     std::set<uint64_t> cancelled_requests_;
     uint64_t next_request_id_;
 

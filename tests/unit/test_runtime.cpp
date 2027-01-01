@@ -137,6 +137,56 @@ TEST_F(RuntimeTest, CancelRequest) {
     EXPECT_EQ(status, Status::OK);
 }
 
+TEST_F(RuntimeTest, CancelUnknownRequest) {
+    RuntimeConfig config = {};
+    config.max_seq_len = 10;
+    runtime_->initialize(config);
+    runtime_->start();
+
+    EXPECT_EQ(runtime_->cancel_request(0), Status::INVALID_REQUEST);
+    EXPECT_EQ(runtime_->cancel_request(12345), Status::INVALID_REQUEST);
+}
+
+TEST_F(RuntimeTest, CancelFinishedRequest) {
+    RuntimeConfig config = {};
+    config.max_seq_len = 10;
+    runtime_->initialize(config);
+    runtime_->start();
+
+    RequestDesc request = {};
+    request.max_new_tokens = 1;
+    uint64_t request_id = 0;
+    ASSERT_EQ(runtime_->enqueue_request(request, &request_id), Status::OK);
+
+    CompletionDesc completion = {};
+    bool ready = false;
+    for (int i = 0; i < 200 && !ready; ++i) {
+        ASSERT_EQ(runtime_->poll_completion(&completion, &ready), Status::OK);
+        if (!ready) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    ASSERT_TRUE(ready);
+
+    EXPECT_EQ(runtime_->cancel_request(request_id), Status::INVALID_STATE);
+}
+
+TEST_F(RuntimeTest, EnqueueWhenNotRunning) {
+    RuntimeConfig config = {};
+    config.max_seq_len = 10;
+    runtime_->initialize(config);
+
+    RequestDesc request = {};
+    request.max_new_tokens = 1;
+    uint64_t request_id = 0;
+    EXPECT_EQ(runtime_->enqueue_request(request, &request_id), Status::INVALID_STATE);
+
+    runtime_->start();
+    runtime_->stop();
+    EXPECT_EQ(runtime_->enqueue_request(request, &request_id), Status::INVALID_STATE);
+    EXPECT_EQ(request_id, 0u);
+}
+
 TEST_F(RuntimeTest, GetStats) {
     RuntimeConfig config = {};
     runtime_->initialize(config);

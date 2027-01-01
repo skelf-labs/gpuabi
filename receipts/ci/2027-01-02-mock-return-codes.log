@@ -1,0 +1,32 @@
+# GPUABI issue #16: mock runtime return codes for cancel_request and enqueue_request
+# base: 89173cdd4ec9c98b3199682a044f915f1781632a + the #16 patch
+# src/runtime/runtime_mock.cpp blob: 699615134c919a0d06b1448b76b79aea3b22a4fd
+# tests/unit/test_runtime.cpp blob: 6446616779cc63770f756c51da00d4e658c5c776
+# host: x86_64 Kali GNU/Linux Rolling, CPU mock (no GPU)
+
+# Before the production fix, the three new tests failed (excerpts, Debug build):
+$ ctest --test-dir build -R 'RuntimeTest.(Cancel(Unknown|Finished)Request|EnqueueWhenNotRunning)' --output-on-failure
+0% tests passed, 3 tests failed out of 3
+	 14 - RuntimeTest.CancelUnknownRequest (Failed)
+	 15 - RuntimeTest.CancelFinishedRequest (Failed)
+	 16 - RuntimeTest.EnqueueWhenNotRunning (Failed)
+
+# Release replay (excerpts):
+$ JOBS=4 bash receipts/ci/run-ci-local.sh .
+toolchain: cmake version 4.5.2; ninja 1.13.2.git.kitware.jobserver-pipe-1; c++ (Debian 16.2.0-5) 16.2.0
+        Start  14: RuntimeTest.CancelUnknownRequest
+ 14/104 Test  #14: RuntimeTest.CancelUnknownRequest ....................   Passed    0.00 sec
+        Start  15: RuntimeTest.CancelFinishedRequest
+ 15/104 Test  #15: RuntimeTest.CancelFinishedRequest ...................   Passed    0.01 sec
+        Start  16: RuntimeTest.EnqueueWhenNotRunning
+ 16/104 Test  #16: RuntimeTest.EnqueueWhenNotRunning ...................   Passed    0.00 sec
+100% tests passed out of 104
+clang-format version 18.1.8
+OVERALL: PASS
+
+$ ctest --test-dir build -N
+Total Tests: 104
+$ ctest --test-dir build -N -V | grep -c 'Test command:.*gpuabi_unit_tests'
+77
+$ ctest --test-dir build -N -V | grep -c 'Test command:.*gpuabi_integration_tests'
+27
