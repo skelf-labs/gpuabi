@@ -11,6 +11,7 @@ frozen, the ABI structs, status codes and C++ API may change between minor relea
 
 - Tokenizer: every added/special token in the text is recognised, regardless of order (#19).
 - Mock runtime: cancelling a streaming request ends its stream with a FINAL, CANCELLED entry (#15).
+- Mock runtime: `cancel_request` reports unknown and finished requests, and `enqueue_request` is refused when the runtime is not running (#16).
 
 ## [0.2.0] - 2026-12-24
 

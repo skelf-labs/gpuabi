@@ -36,7 +36,7 @@ serving-first runtime contract.
 
 The project has a fully functional single-model, single-GPU serving implementation with:
 
-- **101 passing tests** (74 unit + 27 integration)
+- **104 passing tests** (77 unit + 27 integration)
 - **Full kernel suite** for CUDA and ROCm:
   - Embedding (vectorized, FP16)
   - RMSNorm (warp/wavefront reduction)
