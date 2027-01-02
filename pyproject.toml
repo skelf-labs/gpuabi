@@ -32,7 +32,7 @@ hf-compat = [
 vastai = [
     # runpod 1.x keeps the 1.x CLI (`--gpu-type`) that this group has always given;
     # 1.10+ accepts a patched cryptography, 1.9.x needs cryptography<47.
-    "runpod>=1.10,<2",
+    "runpod>=1.10,<3",
     # 1.15 floor so the resolver cannot fall back to an old vastai release.
     "vastai>=1.15.0",
 ]
