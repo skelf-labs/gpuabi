@@ -43,8 +43,11 @@ Status Scheduler::add_request(const RequestDesc& desc, const std::vector<uint32_
     ctx->first_token_time_ns = 0;
     ctx->complete_time_ns = 0;
 
-    // Select shape class
+    // Select shape class; a request longer than the largest class is refused
     ctx->shape_class_id = select_shape_class(ctx.get());
+    if (ctx->shape_class_id == kInvalidShapeClass) {
+        return Status::UNSUPPORTED_SHAPE;
+    }
 
     uint64_t id = ctx->request_id;
     pending_queue_.push(id);
@@ -428,12 +431,20 @@ void Scheduler::complete_request(RequestContext* request, Status status) {
 }
 
 uint32_t Scheduler::select_shape_class(const RequestContext* request) const {
-    // Simple selection based on input length
     uint32_t total_len = request->input_len + request->max_output_len;
 
-    if (total_len <= 512) return 0;
-    if (total_len <= 2048) return 1;
-    return 2;
+    if (config_.shape_classes.empty()) {
+        // Legacy fixed thresholds when no model shape classes are configured.
+        if (total_len <= 512) return 0;
+        if (total_len <= 2048) return 1;
+        return 2;
+    }
+    for (const ShapeClass& shape : config_.shape_classes) {
+        if (total_len >= shape.min_seq_len && total_len <= shape.max_seq_len) {
+            return shape.shape_class_id;
+        }
+    }
+    return kInvalidShapeClass;
 }
 
 bool Scheduler::can_add_to_batch(const Batch& batch, const RequestContext* request) const {

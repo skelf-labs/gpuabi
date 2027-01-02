@@ -1,0 +1,22 @@
+# GPUABI issue #45: scheduler shape classes from the model configuration
+# revision: 8e16f99 merged with main at 89173cd (plus this receipt/CLAIMS update)
+# host: x86_64 Ubuntu 24.04, CPU mock (no GPU); GoogleTest v1.14.0, cmake 3.28.3, c++ 13.3.0
+
+$ bash scripts/build.sh mock debug
+$ ctest --test-dir build --output-on-failure
+...
+        Start  80: SchedulerIntegrationTest.SelectsShapeClassFromConfig
+ 80/102 Test  #80: SchedulerIntegrationTest.SelectsShapeClassFromConfig ...   Passed    0.00 sec
+...
+102/102 Test #102: KernelRegistryE2ETest.KernelDescriptors ................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 102
+
+Total Test time (real) =   1.10 sec
+
+$ ctest --test-dir build -N
+Total Tests: 102
+$ ctest --test-dir build -N -V | grep -c 'Test command:.*gpuabi_unit_tests'
+74
+$ ctest --test-dir build -N -V | grep -c 'Test command:.*gpuabi_integration_tests'
+28

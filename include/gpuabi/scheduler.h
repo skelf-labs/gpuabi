@@ -95,6 +95,9 @@ struct SchedulerConfig {
     uint32_t max_kv_pages = 4096;
     uint32_t kv_page_size = 16;
 
+    // Model shape classes; empty keeps the legacy fixed thresholds.
+    std::vector<ShapeClass> shape_classes;
+
     // Scheduling policy
     bool enable_chunked_prefill = true;
     uint32_t prefill_chunk_size = 512;
@@ -154,6 +157,7 @@ private:
     // Internal methods
     void advance_request(RequestContext* request, uint32_t new_token);
     void complete_request(RequestContext* request, Status status);
+    static constexpr uint32_t kInvalidShapeClass = UINT32_MAX;
     uint32_t select_shape_class(const RequestContext* request) const;
     bool can_add_to_batch(const Batch& batch, const RequestContext* request) const;
 

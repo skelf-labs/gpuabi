@@ -32,8 +32,8 @@
 
 ## Headline result
 
-**No measured result yet: the mock backend passes 101 tests; no real-weight inference has run.**
-The 101 tests (74 unit, 27 integration) run on the CPU mock backend, and the count is what `ctest -N` reports; CI fails if this line drifts from it. Receipt: the local CI replay [`receipts/ci/2026-12-31-added-token-order.log`](receipts/ci/2026-12-31-added-token-order.log). No GPU throughput or latency has been measured. Every number in this repo is listed with its evidence in [CLAIMS.md](CLAIMS.md).
+**No measured result yet: the mock backend passes 102 tests; no real-weight inference has run.**
+The 102 tests (74 unit, 28 integration) run on the CPU mock backend, and the count is what `ctest -N` reports; CI fails if this line drifts from it. Receipt: the local mock build and test run [`receipts/ci/2027-01-01-mock-scheduler-shape-classes.log`](receipts/ci/2027-01-01-mock-scheduler-shape-classes.log). No GPU throughput or latency has been measured. Every number in this repo is listed with its evidence in [CLAIMS.md](CLAIMS.md).
 
 gpuabi is a serving runtime for LLM inference with a stable ABI (application binary interface): front-ends and model adapters enqueue requests into ring buffers, and a persistent scheduler that owns batching, kernel dispatch and the paged KV cache does the rest. Front-ends talk to the ABI, not to the model or the GPU vendor's API.
 
@@ -215,7 +215,7 @@ int main() {
 - [x] CUDA and ROCm platform and runtime skeletons (never compiled in CI)
 - [x] Continuous batching scheduler
 - [x] LLaMA adapter skeleton (shape classes and execution plans; no weight loading yet)
-- [x] 101 tests passing on the mock backend (74 unit + 27 integration)
+- [x] 102 tests passing on the mock backend (74 unit + 28 integration)
 - [ ] Optimized Flash Attention kernels
 - [x] Safetensors parser and weight loader (tested only on files the tests write; files with `__metadata__` are rejected)
 - [ ] LLaMA adapter loading real weights, config and tokenizer

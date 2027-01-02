@@ -204,6 +204,38 @@ protected:
     std::unique_ptr<Scheduler> scheduler_;
 };
 
+TEST_F(SchedulerIntegrationTest, SelectsShapeClassFromConfig) {
+    SchedulerConfig config;
+    config.shape_classes = {
+        ShapeClass{0, 1, 512, 1, 64, 0},
+        ShapeClass{1, 513, 2048, 1, 32, 1},
+    };
+
+    auto selected = [&](uint32_t total_len) {
+        Scheduler scheduler(config);
+        RequestDesc desc = {};
+        desc.max_new_tokens = 1;
+        std::vector<uint32_t> tokens(total_len - 1, 1);
+        uint64_t request_id = 0;
+        EXPECT_EQ(scheduler.add_request(desc, tokens, &request_id), Status::OK);
+        Batch batch = scheduler.schedule_batch();
+        EXPECT_EQ(batch.prefill_requests.size(), 1u);
+        return batch.prefill_requests[0]->shape_class_id;
+    };
+
+    EXPECT_EQ(selected(1), 0u);
+    EXPECT_EQ(selected(512), 0u);
+    EXPECT_EQ(selected(513), 1u);
+    EXPECT_EQ(selected(2048), 1u);
+
+    Scheduler scheduler(config);
+    RequestDesc desc = {};
+    desc.max_new_tokens = 1;
+    std::vector<uint32_t> tokens(2048, 1);  // total_len 2049
+    uint64_t request_id = 0;
+    EXPECT_EQ(scheduler.add_request(desc, tokens, &request_id), Status::UNSUPPORTED_SHAPE);
+}
+
 TEST_F(SchedulerIntegrationTest, AddRequest) {
     RequestDesc desc = {};
     desc.model_id = 0;

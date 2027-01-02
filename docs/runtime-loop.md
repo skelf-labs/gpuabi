@@ -38,6 +38,12 @@ The runtime maintains per-model queues and forms work items:
 - Prefill batches prioritize prompt length alignment.
 - Decode batches prioritize active sequences and fairness.
 - The scheduler enforces max batch size and memory limits.
+- A request's shape class is picked from the model adapter's shape classes
+  (`ModelAdapter::get_shape_classes()`, configured on `SchedulerConfig::shape_classes`):
+  the class whose `[min_seq_len, max_seq_len]` contains the request's input plus
+  maximum output length. A request longer than every class is rejected with
+  `Status::UNSUPPORTED_SHAPE`; with no classes configured the scheduler keeps
+  the legacy 512/2048 thresholds.
 
 Scheduling policy is a runtime module but the control loop and queueing semantics are stable.
 
