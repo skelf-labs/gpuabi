@@ -26,7 +26,7 @@ infra = [
 # Hugging Face tokenizers compatibility suite (tests/hf_compat, docs/hf-tokenizers.md):
 #   uv run --group hf-compat pytest tests/hf_compat
 hf-compat = [
-    "tokenizers==0.23.3",
+    "tokenizers==1.0.1",
     "pytest>=8",
 ]
 vastai = [
